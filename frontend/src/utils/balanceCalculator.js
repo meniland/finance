@@ -11,6 +11,8 @@ import recurringExpensesConfig from '../config/recurringExpenses.json' with { ty
 const CAL_KEYWORDS = /כאל|ויזה|visa|\bcal\b|אשראי/i;
 const AMOUNT_TOLERANCE = 0.05;
 const RECURRING_AMOUNT_TOLERANCE = 1;
+/** From this day of the month, weighted balance plans the *next* month (not only from the 1st). */
+const NEXT_MONTH_PLANNING_DAY = 28;
 
 /**
  * @param {Date|string|number} value
@@ -69,8 +71,8 @@ function normalizeRules(rules) {
           .map((keyword) => String(keyword || '').trim())
           .filter(Boolean),
         matchExactAmount: Boolean(rule?.matchExactAmount),
-        // If set, the expense only belongs to the current month after this day;
-        // before that it is treated as next-month and not deducted.
+        // If set, next-month planning for this expense starts on this day
+        // (inclusive). Before that day it is not deducted yet.
         dueAfterDay,
       };
     })
@@ -230,7 +232,11 @@ function buildCalDecisions(bankData, calAccounts, today, options) {
     for (const card of list) decisions.push({ card, deducted, reason });
   };
 
-  if (dayOfMonth > 15) {
+  if (dayOfMonth >= NEXT_MONTH_PLANNING_DAY) {
+    // Next-month planning window (from the 28th): deduct the upcoming cycle.
+    mark(secondCards, true, 'קוזז (תכנון חודש הבא — מה-28)');
+    mark(fifteenthCards, true, 'קוזז (תכנון חודש הבא — מה-28)');
+  } else if (dayOfMonth > 15) {
     mark(secondCards, false, 'לא קוזז (שייך למחזור החודש הבא)');
     mark(fifteenthCards, false, 'לא קוזז (שייך למחזור החודש הבא)');
   } else if (dayOfMonth === 1) {
@@ -282,9 +288,11 @@ export function evaluateRecurringExpenses(bankData, referenceParts, rules = recu
   const normalized = normalizeRules(rules);
   const monthDebits = currentMonthDebits(bankData, referenceParts);
   const dayOfMonth = referenceParts?.day ?? null;
+  const inNextMonthWindow = dayOfMonth != null && dayOfMonth >= NEXT_MONTH_PLANNING_DAY;
 
   return normalized.map((rule) => {
-    if (rule.dueAfterDay != null && dayOfMonth != null && dayOfMonth <= rule.dueAfterDay) {
+    // Per-rule deferral before that expense's own next-month start day.
+    if (rule.dueAfterDay != null && dayOfMonth != null && dayOfMonth < rule.dueAfterDay) {
       return {
         id: rule.id,
         label: rule.label,
@@ -292,11 +300,26 @@ export function evaluateRecurringExpenses(bankData, referenceParts, rules = recu
         deducted: false,
         matched: false,
         deferredToNextMonth: true,
-        line: `✓ ${rule.label}: לא קוזז (שייך לחודש הבא — אחרי ה-${rule.dueAfterDay})`,
+        line: `✓ ${rule.label}: לא קוזז (תכנון חודש הבא מתחיל ב-${rule.dueAfterDay})`,
       };
     }
 
-    const matched = recurringRuleMatched(rule, monthDebits);
+    // From the 28th (or a rule's dueAfterDay), only a debit on/after that day
+    // counts as clearance — earlier-in-month hits are the previous cycle.
+    const clearanceFromDay = Math.max(
+      rule.dueAfterDay ?? 0,
+      inNextMonthWindow ? NEXT_MONTH_PLANNING_DAY : 0,
+    );
+    const debitsForMatch =
+      clearanceFromDay > 0
+        ? monthDebits.filter((txn) => {
+            const parts = israelDateParts(txn?.date || txn?.processedDate);
+            return parts && parts.day >= clearanceFromDay;
+          })
+        : monthDebits;
+
+    const matched = recurringRuleMatched(rule, debitsForMatch);
+    const planningNext = inNextMonthWindow || (rule.dueAfterDay != null && dayOfMonth >= rule.dueAfterDay);
     return {
       id: rule.id,
       label: rule.label,
@@ -306,7 +329,9 @@ export function evaluateRecurringExpenses(bankData, referenceParts, rules = recu
       deferredToNextMonth: false,
       line: matched
         ? `✓ ${rule.label}: לא קוזז (כבר ירד בחשבון)`
-        : `- ${rule.label}: קוזז ${formatIls(rule.amount)}`,
+        : `- ${rule.label}: קוזז ${formatIls(rule.amount)}${
+            planningNext ? ' (תכנון חודש הבא)' : ''
+          }`,
     };
   });
 }
@@ -350,9 +375,11 @@ export function calculateWeightedBalance(bankData, calData, referenceDate = new 
 
     if (calBreakdown.length === 0) {
       calBreakdown.push(
-        dayOfMonth > 15
-          ? 'אין קיזוז — חיובים עתידיים שייכים למחזור החודש הבא'
-          : 'אין כרטיסי כאל עם סכום חיוב עתידי לקיזוז',
+        dayOfMonth >= NEXT_MONTH_PLANNING_DAY
+          ? 'אין כרטיסי כאל עם סכום חיוב עתידי לקיזוז (חלון תכנון חודש הבא)'
+          : dayOfMonth > 15
+            ? 'אין קיזוז — חיובים עתידיים שייכים למחזור החודש הבא (תכנון מה-28)'
+            : 'אין כרטיסי כאל עם סכום חיוב עתידי לקיזוז',
       );
     }
   }

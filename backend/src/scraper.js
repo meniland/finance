@@ -1,6 +1,17 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { CompanyTypes, createScraper } from '@sergienko4/israeli-bank-scrapers';
+import path from 'node:path';
+import { patchBankScraperAmounts } from './patchBankScraperAmounts.js';
 import { getSessionPath } from './sessionPaths.js';
+
+// Patch on disk before the bank scraper module is loaded into memory.
+const amountPatch = patchBankScraperAmounts();
+if (amountPatch.patched) {
+  console.info(`bank scraper amount patch applied ${amountPatch.reason}`);
+} else if (amountPatch.reason !== 'already-patched') {
+  console.warn(`bank scraper amount patch skipped ${amountPatch.reason}`);
+}
+
+const scrapersReady = import('@sergienko4/israeli-bank-scrapers');
 
 const OTP_TIMEOUT_MS = 300_000;
 const AUTH_STATE_PATH = getSessionPath('bank');
@@ -188,6 +199,7 @@ function toPublicAccounts(accounts) {
 async function runScrape(credentials, startDate) {
   resetRun();
   try {
+    const { CompanyTypes, createScraper } = await scrapersReady;
     const persistentAuthState = await readAuthState();
     const options = {
       companyId: CompanyTypes.Beinleumi,

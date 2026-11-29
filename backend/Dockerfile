@@ -15,6 +15,7 @@ COPY package.json ./
 RUN npm install --omit=dev
 
 COPY src ./src
+RUN node --input-type=module -e "import { patchBankScraperAmounts } from './src/patchBankScraperAmounts.js'; console.log(patchBankScraperAmounts());"
 RUN mkdir -p /app/sessions /app/data
 
 ENV SESSION_DIR=/app/sessions
