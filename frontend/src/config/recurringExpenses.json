@@ -43,6 +43,33 @@
     "dueAfterDay": 28
   },
   {
+    "id": "transfer-1000-a",
+    "label": "העברה קבועה (1,000 ₪) · 1",
+    "amount": 1000,
+    "matchKeywords": ["העברה מחשבון לחשבון"],
+    "matchExactAmount": true,
+    "dueAfterDay": 28,
+    "untilCleared": true
+  },
+  {
+    "id": "transfer-1000-b",
+    "label": "העברה קבועה (1,000 ₪) · 2",
+    "amount": 1000,
+    "matchKeywords": ["העברה מחשבון לחשבון"],
+    "matchExactAmount": true,
+    "dueAfterDay": 28,
+    "untilCleared": true
+  },
+  {
+    "id": "transfer-2000",
+    "label": "העברה קבועה (2,000 ₪)",
+    "amount": 2000,
+    "matchKeywords": ["העברה מחשבון לחשבון"],
+    "matchExactAmount": true,
+    "dueAfterDay": 28,
+    "untilCleared": true
+  },
+  {
     "id": "school-yesodi-h",
     "label": "בית ספר יסודי ה",
     "amount": 530.08,

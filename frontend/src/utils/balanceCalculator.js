@@ -4,6 +4,7 @@
  * Deducts:
  * 1. Upcoming CAL billing amounts (by day-of-month / clearance rules)
  * 2. Configured recurring bank debits that have not yet cleared this month
+ *    First-of-month transfers are reserved from the 28th until each one posts.
  */
 
 import recurringExpensesConfig from '../config/recurringExpenses.json' with { type: 'json' };
@@ -72,8 +73,10 @@ function normalizeRules(rules) {
           .filter(Boolean),
         matchExactAmount: Boolean(rule?.matchExactAmount),
         // If set, next-month planning for this expense starts on this day
-        // (inclusive). Before that day it is not deducted yet.
+        // (inclusive). Before that day it is not deducted yet — unless
+        // `untilCleared` keeps the previous cycle reserved until it posts.
         dueAfterDay,
+        untilCleared: Boolean(rule?.untilCleared),
       };
     })
     .filter((rule) => rule.amount > 0 && rule.matchKeywords.length > 0);
@@ -147,20 +150,50 @@ export function currentMonthDebits(bankData, referenceParts) {
 
 /**
  * @param {object} rule
- * @param {object[]} monthDebits
+ * @param {object} txn
  */
-export function recurringRuleMatched(rule, monthDebits) {
+function debitMatchesRule(rule, txn) {
   const keywords = (rule.matchKeywords || []).map((keyword) => String(keyword).toLowerCase());
   if (!keywords.length) return false;
 
-  for (const txn of monthDebits) {
-    const description = `${txn?.description || ''} ${txn?.memo || ''}`.toLowerCase();
-    if (!keywords.some((keyword) => description.includes(keyword.toLowerCase()))) continue;
+  const description = `${txn?.description || ''} ${txn?.memo || ''}`.toLowerCase();
+  if (!keywords.some((keyword) => description.includes(keyword.toLowerCase()))) return false;
 
-    if (rule.matchExactAmount) {
-      const abs = Math.abs(asNumber(txn?.chargedAmount) || 0);
-      if (Math.abs(abs - rule.amount) > RECURRING_AMOUNT_TOLERANCE) continue;
+  if (rule.matchExactAmount) {
+    const abs = Math.abs(asNumber(txn?.chargedAmount) || 0);
+    if (Math.abs(abs - rule.amount) > RECURRING_AMOUNT_TOLERANCE) return false;
+  }
+  return true;
+}
+
+/**
+ * @param {object} rule
+ * @param {object[]} monthDebits
+ */
+export function recurringRuleMatched(rule, monthDebits) {
+  return monthDebits.some((txn) => debitMatchesRule(rule, txn));
+}
+
+/**
+ * Assign each bank debit to at most one rule so two identical transfers
+ * (two ₪1,000 העברות) each need their own transaction.
+ * @param {object} rule
+ * @param {object[]} monthDebits
+ * @param {Set<object>} used
+ * @param {{ fromDay?: number, toDay?: number }} [window]
+ */
+function claimMatchingDebit(rule, monthDebits, used, window = {}) {
+  const fromDay = window.fromDay ?? 0;
+  const toDay = window.toDay ?? 31;
+
+  for (const txn of monthDebits) {
+    if (used.has(txn)) continue;
+    if (fromDay > 1 || toDay < 31) {
+      const parts = israelDateParts(txn?.date || txn?.processedDate);
+      if (!parts || parts.day < fromDay || parts.day > toDay) continue;
     }
+    if (!debitMatchesRule(rule, txn)) continue;
+    used.add(txn);
     return true;
   }
   return false;
@@ -290,9 +323,18 @@ export function evaluateRecurringExpenses(bankData, referenceParts, rules = recu
   const dayOfMonth = referenceParts?.day ?? null;
   const inNextMonthWindow = dayOfMonth != null && dayOfMonth >= NEXT_MONTH_PLANNING_DAY;
 
+  // One debit can clear only one rule (two identical ₪1,000 transfers).
+  const usedDebits = new Set();
+
   return normalized.map((rule) => {
-    // Per-rule deferral before that expense's own next-month start day.
-    if (rule.dueAfterDay != null && dayOfMonth != null && dayOfMonth < rule.dueAfterDay) {
+    const planningStarted =
+      rule.dueAfterDay != null && dayOfMonth != null && dayOfMonth >= rule.dueAfterDay;
+    const beforePlanning =
+      rule.dueAfterDay != null && dayOfMonth != null && dayOfMonth < rule.dueAfterDay;
+
+    // Before this rule's planning day, skip it — unless the previous cycle
+    // is still unpaid (`untilCleared`), in which case keep reserving.
+    if (beforePlanning && !rule.untilCleared) {
       return {
         id: rule.id,
         label: rule.label,
@@ -306,20 +348,19 @@ export function evaluateRecurringExpenses(bankData, referenceParts, rules = recu
 
     // From the 28th (or a rule's dueAfterDay), only a debit on/after that day
     // counts as clearance — earlier-in-month hits are the previous cycle.
-    const clearanceFromDay = Math.max(
-      rule.dueAfterDay ?? 0,
-      inNextMonthWindow ? NEXT_MONTH_PLANNING_DAY : 0,
-    );
-    const debitsForMatch =
-      clearanceFromDay > 0
-        ? monthDebits.filter((txn) => {
-            const parts = israelDateParts(txn?.date || txn?.processedDate);
-            return parts && parts.day >= clearanceFromDay;
-          })
-        : monthDebits;
+    // Before that day, `untilCleared` rules match the charge that was reserved
+    // since the previous 28th (any debit earlier in this month).
+    let fromDay = 0;
+    let toDay = 31;
+    if (planningStarted || (inNextMonthWindow && rule.dueAfterDay == null)) {
+      fromDay = Math.max(rule.dueAfterDay ?? 0, inNextMonthWindow ? NEXT_MONTH_PLANNING_DAY : 0);
+    } else if (beforePlanning && rule.untilCleared) {
+      toDay = rule.dueAfterDay - 1;
+    }
 
-    const matched = recurringRuleMatched(rule, debitsForMatch);
-    const planningNext = inNextMonthWindow || (rule.dueAfterDay != null && dayOfMonth >= rule.dueAfterDay);
+    const matched = claimMatchingDebit(rule, monthDebits, usedDebits, { fromDay, toDay });
+    const planningNext = planningStarted || (inNextMonthWindow && !beforePlanning);
+    const waitingForCharge = beforePlanning && rule.untilCleared && !matched;
     return {
       id: rule.id,
       label: rule.label,
@@ -330,7 +371,7 @@ export function evaluateRecurringExpenses(bankData, referenceParts, rules = recu
       line: matched
         ? `✓ ${rule.label}: לא קוזז (כבר ירד בחשבון)`
         : `- ${rule.label}: קוזז ${formatIls(rule.amount)}${
-            planningNext ? ' (תכנון חודש הבא)' : ''
+            planningNext ? ' (תכנון חודש הבא)' : waitingForCharge ? ' (עד לחיוב)' : ''
           }`,
     };
   });
