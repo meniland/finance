@@ -34,7 +34,7 @@ Start both services:
 docker compose up --build
 ```
 
-Open [http://localhost:5173](http://localhost:5173). **מצב חשבון** has Beinleumi and כאל (Visa CAL). **השקעות** has Extrade Pro and Interactive Brokers. If required env values are empty, that provider shows a warning and the server does not contact the bank or the broker. While a job is running, the page polls every 2 seconds. If a status is `AWAITING_OTP`, enter the SMS code and submit it.
+Open [http://localhost:8080](http://localhost:8080). **מצב חשבון** has Beinleumi and כאל (Visa CAL). **השקעות** has Extrade Pro and Interactive Brokers. If required env values are empty, that provider shows a warning and the server does not contact the bank or the broker. While a job is running, the page polls every 2 seconds. If a status is `AWAITING_OTP`, enter the SMS code and submit it.
 
 ## API
 
@@ -52,4 +52,4 @@ Open [http://localhost:5173](http://localhost:5173). **מצב חשבון** has B
 | `POST` | `/api/investments/ibkr/sync` | Starts an Interactive Brokers Flex sync. Returns `{ "status": "STARTED" }`, or `MISSING_CREDENTIALS` when the IBKR env values are empty. |
 | `GET` | `/api/investments/ibkr/status` | IBKR sync state, plus the Flex portfolio when the run finishes. |
 
-The backend listens on port `3001`. The Vite dev server on port `5173` proxies `/api` to it.
+The backend listens on port `3001`. The Vite dev server on port `8080` proxies `/api` to it.

@@ -216,4 +216,32 @@ assert(
   'nov 1 2000 transfer does not clear the next cycle',
 );
 
+const settledOnFirst = {
+  accounts: [
+    {
+      accountNumber: '591254',
+      balance: 6252.29,
+      txns: [
+        { date: '2026-11-30T22:00:00.000Z', description: 'העברה מהחשבון', chargedAmount: -1000 },
+        { date: '2026-11-30T22:00:00.000Z', description: 'העברה מהחשבון', chargedAmount: -1000 },
+        { date: '2026-11-30T22:00:00.000Z', description: 'העברה מהחשבון', chargedAmount: -2000 },
+        { date: '2026-11-30T22:00:00.000Z', description: 'העברת כספים מיידית', chargedAmount: -7500 },
+      ],
+    },
+  ],
+};
+const dec3 = calculateWeightedBalance(settledOnFirst, cal, new Date('2026-12-03T10:00:00+02:00'));
+assert(
+  dec3.recurringBreakdown.filter((line) => line.includes('העברה קבועה (1,000') && line.includes('כבר ירד')).length === 2,
+  'settled 1000 transfers are not offset on Dec 3',
+);
+assert(
+  dec3.recurringBreakdown.some((line) => line.includes('2,000 ₪') && line.includes('כבר ירד')),
+  'settled 2000 transfer is not offset on Dec 3',
+);
+const transferDeduction = dec3.recurringBreakdown
+  .filter((line) => line.includes('העברה קבועה (1,000') || line.includes('העברה קבועה (2,000'))
+  .some((line) => line.includes('קוזז') && !line.includes('לא קוזז'));
+assert(transferDeduction === false, '1.12 transfers must not reduce the Dec 3 balance');
+
 console.log('balanceCalculator ok');

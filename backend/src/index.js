@@ -33,7 +33,7 @@ ensureSessionRoot();
 migrateLegacySessions().catch((error) => {
   console.info(`session migrate skipped ${String(error.message || '').slice(0, 100)}`);
 });
-const origins = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
+const origins = (process.env.CORS_ORIGIN || 'http://localhost:8080,http://127.0.0.1:8080')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
